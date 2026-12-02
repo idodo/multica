@@ -1,11 +1,18 @@
 package lark
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,6 +116,92 @@ func TestRegistrationClient_Begin_HappyPath(t *testing.T) {
 	// auto-generated "{用户姓名}的智能助手".
 	if q.Get("name") != "Ada - Multica" {
 		t.Errorf("qr name=%q want %q", q.Get("name"), "Ada - Multica")
+	}
+	// The landing page must be pinned to the create flow and carry the
+	// minimal-template addons payload (the full set is pinned by
+	// TestAppAddonsPinMinimalScopeSet).
+	if q.Get("createOnly") != "true" {
+		t.Errorf("qr createOnly=%q want true", q.Get("createOnly"))
+	}
+	payload := decodeAppAddonsQuery(t, q.Get("addons"))
+	if payload["preset"] != false {
+		t.Errorf("addons preset=%v want false", payload["preset"])
+	}
+}
+
+// decodeAppAddonsQuery reverses encodeAppAddons (base64 RawURL → gzip
+// → JSON) so tests can assert on the payload the landing page will
+// show, not on the opaque encoded string.
+func decodeAppAddonsQuery(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	if raw == "" {
+		t.Fatal("qr addons param is empty")
+	}
+	zipped, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		t.Fatalf("addons base64: %v", err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(zipped))
+	if err != nil {
+		t.Fatalf("addons gzip reader: %v", err)
+	}
+	body, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("addons gunzip: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("addons json: %v (body=%s)", err, body)
+	}
+	return payload
+}
+
+// TestAppAddonsPinMinimalScopeSet pins the exact scope/event list
+// Multica requests at app-creation time. The lark package's HTTP
+// surface is the source of truth: every scope here exists because an
+// endpoint in http_client.go / http_client_media.go requires it, and
+// every called endpoint has its scope here. When you add an OpenAPI
+// call, extend this list in the same change; when you retire one,
+// shrink it. Drift in either direction fails here before it ships.
+func TestAppAddonsPinMinimalScopeSet(t *testing.T) {
+	payload := appAddonsPayload()
+	if payload["preset"] != false {
+		t.Errorf("preset=%v want false (true/absent keeps the platform default bundle)", payload["preset"])
+	}
+
+	scopes := payload["scopes"].(map[string]any)["tenant"].([]string)
+	want := []string{
+		"contact:user.base:readonly",
+		"im:message.group_at_msg:readonly",
+		"im:message.group_msg",
+		"im:message.p2p_msg:readonly",
+		"im:message.reactions:write_only",
+		"im:message:readonly",
+		"im:message:send_as_bot",
+		"im:resource",
+	}
+	got := append([]string(nil), scopes...)
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tenant scopes:\n got  %v\n want %v", got, want)
+	}
+
+	events := payload["events"].(map[string]any)["items"].(map[string]any)["tenant"].([]string)
+	if !reflect.DeepEqual(events, []string{"im.message.receive_v1"}) {
+		t.Errorf("tenant events: got %v want [im.message.receive_v1]", events)
+	}
+
+	// The encoded form must round-trip through the wire format the
+	// landing page decodes (JSON → gzip → base64 RawURL).
+	encoded, err := encodeAppAddons(payload)
+	if err != nil {
+		t.Fatalf("encodeAppAddons: %v", err)
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(encoded); err != nil {
+		t.Fatalf("encoded addons is not base64 RawURL: %v", err)
+	}
+	if strings.Contains(encoded, " ") || strings.Contains(encoded, "+") {
+		t.Errorf("encoded addons contains URL-unsafe characters: %q", encoded)
 	}
 }
 

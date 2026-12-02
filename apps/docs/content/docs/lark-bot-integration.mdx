@@ -35,6 +35,10 @@ An agent that is already connected no longer shows the scan entry point; to rena
 New connections are currently open only for mainland-China Feishu. Existing international Lark connections keep working and can still be managed.
 </Callout>
 
+## App permissions
+
+The app created by the scan starts from Feishu's minimal template, so the confirmation sheet lists only what Multica uses: sending and receiving messages, reading recent group messages for context, the processing indicator, image and file upload, and reading member names. The `im.message.receive_v1` event is pre-subscribed. Apps created before this change may carry the default template's extra scopes; they can be removed under **Manage in Feishu**.
+
 ## First use
 
 The first time a member messages the Bot, they receive an account binding link:

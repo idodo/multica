@@ -1,7 +1,10 @@
 package lark
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -473,6 +476,10 @@ func (c *RegistrationClient) doForm(ctx context.Context, domain string, form url
 // mirrors the upstream SDK's AppPreset.Name: Lark reads it from the
 // verification/QR URL (the begin POST body carries no name field) and
 // treats it as a user-editable default, not a locked final name.
+//
+// It also rides the `addons` + `createOnly` params so a scan creates
+// the app from the minimal base template (see appAddonsPayload) instead
+// of the platform default permission bundle.
 func decorateQRCodeURL(raw, source, namePreset string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -485,8 +492,89 @@ func decorateQRCodeURL(raw, source, namePreset string) (string, error) {
 	if namePreset != "" {
 		q.Set("name", namePreset)
 	}
+	addons, err := encodeAppAddons(appAddonsPayload())
+	if err != nil {
+		return "", err
+	}
+	q.Set("addons", addons)
+	// Multica binds one fresh app per agent (rebinds mint a new app
+	// too), so pin the landing page to the create flow — picking an
+	// existing app there would target its config with the addons diff
+	// instead of creating the bot this flow promises.
+	q.Set("createOnly", "true")
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// appAddonsPayload is the scope/event declaration Multica rides on the
+// QR URL. `preset:false` drops the platform's default permission
+// bundle: the QR landing page then shows ONLY these items. Without it
+// Lark's registerApp contract is additive-only — the default bundle's
+// scopes cannot be removed after creation, which is why every scan
+// used to mint an app carrying a dozen scopes the server never calls.
+//
+// Each entry maps to an OpenAPI the lark package actually calls
+// (http_client.go / http_client_media.go); extend this list in the same
+// change that adds an OpenAPI call, never speculatively —
+// TestAppAddonsPinMinimalScopeSet exists to make that contract
+// explicit. Sensitive config (the event-subscription mode) cannot
+// travel through addons; the long-connection requirement stays in the
+// install FAQ.
+func appAddonsPayload() map[string]any {
+	return map[string]any{
+		"preset": false,
+		"scopes": map[string]any{
+			"tenant": []string{
+				// Receive p2p + group @-mention events.
+				"im:message.p2p_msg:readonly",
+				"im:message.group_at_msg:readonly",
+				// Send/reply messages; also covers card PATCH updates.
+				"im:message:send_as_bot",
+				// Read single/list messages: group context, thread
+				// reads, inbound media resource downloads, reaction
+				// listing.
+				"im:message:readonly",
+				// Group-context message listing (sensitive scope).
+				"im:message.group_msg",
+				// Typing-indicator reactions.
+				"im:message.reactions:write_only",
+				// Outbound image/file uploads. The upload APIs accept either
+				// im:resource or im:resource:upload, but the confirm sheet's
+				// PersonalAgent catalog silently drops im:resource:upload
+				// (verified against the live launcher page) — declare the
+				// variant that survives.
+				"im:resource",
+				// Sender-name resolution in group context and the
+				// install-time union_id lookup.
+				"contact:user.base:readonly",
+			},
+		},
+		"events": map[string]any{
+			"items": map[string]any{
+				"tenant": []string{"im.message.receive_v1"},
+			},
+		},
+	}
+}
+
+// encodeAppAddons mirrors the upstream Go SDK's addons wire format:
+// JSON → gzip → base64 RawURL, carried as the QR URL's `addons` query
+// param (the begin POST body has no addons field). The landing page
+// decodes it and pre-fills the confirm sheet the user authorizes.
+func encodeAppAddons(payload map[string]any) (string, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal addons: %w", err)
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(body); err != nil {
+		return "", fmt.Errorf("gzip addons: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return "", fmt.Errorf("gzip addons close: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf.Bytes()), nil
 }
 
 // ErrRegistrationAccessDenied is returned by RegistrationService when

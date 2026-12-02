@@ -35,6 +35,10 @@ Un agent déjà connecté n'affiche plus le point d'entrée de scan ; pour renom
 Les nouvelles connexions ne sont actuellement ouvertes qu'à Feishu en Chine continentale. Les connexions Lark internationales existantes continuent de fonctionner et peuvent toujours être gérées.
 </Callout>
 
+## Permissions de l'application
+
+L'application créée par le scan part du modèle minimal de Feishu : la page de confirmation ne liste que ce que Multica utilise — envoyer et recevoir des messages, lire les derniers messages de groupe comme contexte, l'indicateur de traitement, l'upload d'images et de fichiers, et la lecture des noms des membres. L'événement `im.message.receive_v1` est pré-abonné. Les applications créées avant ce changement peuvent conserver les permissions superflues du modèle par défaut ; elles peuvent être retirées via **Gérer dans Feishu**.
+
 ## Première utilisation
 
 La première fois qu'un membre écrit au bot, il reçoit un lien d'association de compte :

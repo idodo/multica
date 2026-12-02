@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -463,7 +464,18 @@ type dshProbeResult struct {
 // produces no frame.
 //
 // A var so tests can shrink it instead of waiting out a real timeout.
-var dshProbeTimeout = 15 * time.Second
+// MULTICA_DSH_PROBE_TIMEOUT overrides it when a machine's healthy path is
+// slower than the default budget (first-run warmups, slow disks, or an
+// offline machine where a probe stalls on network timeouts before printing).
+var dshProbeTimeout = func() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("MULTICA_DSH_PROBE_TIMEOUT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+		slog.Warn("invalid MULTICA_DSH_PROBE_TIMEOUT, using default", "value", raw, "default", "15s")
+	}
+	return 15 * time.Second
+}()
 
 // parseDshProbeFrame returns the first decodable probe frame in the output.
 func parseDshProbeFrame(output string) (dshProbeFrame, bool) {

@@ -1743,6 +1743,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authRL).Post("/auth/send-code", h.SendCode)
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
+	r.Get("/auth/passport/status", h.PassportStatus)
+	r.With(authRL).Post("/auth/passport/begin", h.PassportBegin)
+	r.With(authVerifyRL).Post("/auth/passport/verify", h.PassportVerify)
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
